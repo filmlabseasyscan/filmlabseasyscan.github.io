@@ -1,10 +1,13 @@
 {
   "name": "filmlab",
   "productName": "FilmLab ScanEasy",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Free film scanning, negative conversion, restoration and colour grading.",
   "homepage": "https://filmlabseasyscan.github.io/",
-  "author": "FilmLab ScanEasy",
+  "author": {
+    "name": "FilmLab ScanEasy",
+    "email": "filmlabseasyscan@users.noreply.github.com"
+  },
   "license": "SEE LICENSE IN build/license.txt",
   "main": "main.js",
   "scripts": {
@@ -107,7 +110,8 @@
         }
       ],
       "category": "Graphics",
-      "artifactName": "FilmLab-ScanEasy-Linux.${ext}"
+      "artifactName": "FilmLab-ScanEasy-Linux.${ext}",
+      "maintainer": "FilmLab ScanEasy <filmlabseasyscan@users.noreply.github.com>"
     },
     "deb": {
       "afterInstall": "linux/after-install.sh",
