@@ -1,0 +1,7 @@
+# test photos and outputs (your own pictures — never published)
+_work/
+_site/
+# desktop build output
+desktop/node_modules/
+desktop/dist/
+*.log

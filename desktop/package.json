@@ -1,0 +1,134 @@
+{
+  "name": "filmlab",
+  "productName": "FilmLab ScanEasy",
+  "version": "1.0.0",
+  "description": "Free film scanning, negative conversion, restoration and colour grading.",
+  "homepage": "https://filmlabseasyscan.github.io/",
+  "author": "FilmLab ScanEasy",
+  "license": "SEE LICENSE IN build/license.txt",
+  "main": "main.js",
+  "scripts": {
+    "start": "electron .",
+    "dist": "electron-builder --publish never"
+  },
+  "devDependencies": {
+    "electron": "^33.2.0",
+    "electron-builder": "^25.1.8"
+  },
+  "build": {
+    "appId": "app.filmlab.desktop",
+    "productName": "FilmLab ScanEasy",
+    "directories": {
+      "output": "dist",
+      "buildResources": "build"
+    },
+    "files": [
+      "main.js",
+      "scanner-setup.js",
+      "sane-bridge.js",
+      "package.json"
+    ],
+    "extraResources": [
+      {
+        "from": "..",
+        "to": "web",
+        "filter": [
+          "index.html",
+          "manifest.webmanifest",
+          "sw.js",
+          "css/**",
+          "js/**",
+          "icons/**",
+          "bridge/**",
+          "Switch-Scanner-To-Canon-Driver.cmd"
+        ]
+      }
+    ],
+    "icon": "../icons/icon-512.png",
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "artifactName": "FilmLab-ScanEasy-Windows-Setup.${ext}",
+      "extraResources": [
+        {
+          "from": "vendor",
+          "to": "vendor",
+          "filter": [
+            "zadig.exe",
+            "zadig.ini"
+          ]
+        }
+      ]
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowElevation": true,
+      "allowToChangeInstallationDirectory": true,
+      "license": "build/license.txt",
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "FilmLab ScanEasy",
+      "runAfterFinish": true,
+      "deleteAppDataOnUninstall": false,
+      "uninstallDisplayName": "FilmLab ScanEasy"
+    },
+    "mac": {
+      "target": [
+        {
+          "target": "dmg",
+          "arch": [
+            "universal"
+          ]
+        }
+      ],
+      "category": "public.app-category.photography",
+      "artifactName": "FilmLab-ScanEasy-Mac.${ext}"
+    },
+    "linux": {
+      "target": [
+        {
+          "target": "AppImage",
+          "arch": [
+            "x64"
+          ]
+        },
+        {
+          "target": "deb",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "category": "Graphics",
+      "artifactName": "FilmLab-ScanEasy-Linux.${ext}"
+    },
+    "deb": {
+      "afterInstall": "linux/after-install.sh",
+      "recommends": [
+        "sane-utils"
+      ]
+    },
+    "dmg": {
+      "title": "Install FilmLab ScanEasy",
+      "contents": [
+        {
+          "x": 130,
+          "y": 220
+        },
+        {
+          "x": 410,
+          "y": 220,
+          "type": "link",
+          "path": "/Applications"
+        }
+      ]
+    }
+  }
+}

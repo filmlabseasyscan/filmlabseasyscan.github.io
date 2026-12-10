@@ -1,0 +1,42 @@
+# Publishes the FilmLab website (and the web app at /app/) to GitHub Pages on every push to main.
+name: Publish website
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.pages.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Assemble site
+        run: |
+          mkdir -p _site/app
+          cp -r website/* _site/
+          cp -r index.html manifest.webmanifest sw.js css js icons _site/app/
+          touch _site/.nojekyll
+      - id: cfg
+        uses: actions/configure-pages@v5
+      - name: Sitemap for search engines
+        run: |
+          BASE="${{ steps.cfg.outputs.base_url }}"
+          printf '<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n<url><loc>%s/</loc></url>\n<url><loc>%s/app/</loc></url>\n</urlset>\n' "$BASE" "$BASE" > _site/sitemap.xml
+          printf 'Sitemap: %s/sitemap.xml\n' "$BASE" >> _site/robots.txt
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+      - id: pages
+        uses: actions/deploy-pages@v4

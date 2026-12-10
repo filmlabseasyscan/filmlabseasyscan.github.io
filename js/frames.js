@@ -1,0 +1,203 @@
+// Automatic frame finder for film strips and film holders.
+// Works on a preview of the scan (Uint16 RGB). Finds every strip (the light bands between the
+// dark holder), then the gaps between pictures along each strip, and returns one box per frame:
+// 35mm strips of 6, 120 strips of 2–4, slides and negatives, strips across or down the glass.
+//
+// detectFilmFrames(rgb, w, h) -> null | { frames: [{x,y,w,h}] (0..1), strips, format, vertical }
+
+const MAX = 65535;
+
+function boxSmooth(a, r) {
+  const n = a.length, out = new Float32Array(n);
+  if (r < 1) { out.set(a); return out; }
+  let s = 0, c = 0;
+  for (let i = 0; i < Math.min(n, r); i++) { s += a[i]; c++; }
+  for (let i = 0; i < n; i++) {
+    if (i + r < n) { s += a[i + r]; c++; }
+    if (i - r - 1 >= 0) { s -= a[i - r - 1]; c--; }
+    out[i] = s / c;
+  }
+  return out;
+}
+
+// light / dark runs of a profile -> [[start, end], …]
+function runs(p, thr, minLen) {
+  const out = [];
+  let s = -1;
+  for (let i = 0; i <= p.length; i++) {
+    const on = i < p.length && p[i] > thr;
+    if (on && s < 0) s = i;
+    if (!on && s >= 0) { if (i - s >= minLen) out.push([s, i]); s = -1; }
+  }
+  return out;
+}
+
+export function detectFilmFrames(rgb, w, h) {
+  const n = w * h;
+  const L = new Float32Array(n);
+  for (let i = 0, p = 0; i < n; i++, p += 3) L[i] = (rgb[p] * 0.3 + rgb[p + 1] * 0.59 + rgb[p + 2] * 0.11) / MAX;
+  const at = (u, v, vertical) => (vertical ? L[v * w + u] : L[u * w + v]); // u = across, v = along
+
+  // 1. strips: try both directions, keep the one with clear light bands on a dark holder
+  let best = null;
+  for (const vertical of [true, false]) {
+    const across = vertical ? w : h, along = vertical ? h : w;
+    const prof = new Float32Array(across);
+    for (let u = 0; u < across; u++) {
+      let s = 0;
+      for (let v = 0; v < along; v += 2) s += at(u, v, vertical);
+      prof[u] = s / Math.ceil(along / 2);
+    }
+    const sp = boxSmooth(prof, Math.max(1, Math.round(across / 300)));
+    const sorted = Float32Array.from(sp).sort();
+    const lo = sorted[Math.floor(across * 0.05)], hi = sorted[Math.floor(across * 0.95)];
+    if (hi - lo < 0.04) continue;
+    // anything clearly lighter than the black holder is film (slides can be dark, so stay low)
+    let bands = runs(sp, lo + (hi - lo) * 0.15, Math.max(4, across * 0.02));
+    // a strip's dark picture area between its bright sprocket edges is not a gap between strips:
+    // merge bands separated by less than a third of their width
+    const merged = [];
+    for (const b of bands) {
+      const prev = merged[merged.length - 1];
+      if (prev && b[0] - prev[1] < Math.min(prev[1] - prev[0], b[1] - b[0]) * 0.6 + across * 0.01) prev[1] = b[1];
+      else merged.push([...b]);
+    }
+    bands = merged.filter(([a, b]) => b - a >= Math.max(8, across * 0.06));
+    if (!bands.length) continue;
+    // each band must really be a strip: long along, narrow across
+    const good = [];
+    for (const [a0, a1] of bands) {
+      const bw = a1 - a0;
+      // where along the strip is there film (not holder)?
+      const ap = new Float32Array(along);
+      const c0 = a0 + Math.round(bw * 0.25), c1 = a1 - Math.round(bw * 0.25);
+      for (let v = 0; v < along; v++) { let s = 0; for (let u = c0; u < c1; u++) s += at(u, v, vertical); ap[v] = s / Math.max(1, c1 - c0); }
+      const aps = boxSmooth(ap, Math.max(1, Math.round(along / 200)));
+      // slide film is black between pictures (like the holder): join pieces split by those gaps
+      const pieces = runs(aps, lo + (hi - lo) * 0.15, Math.max(3, bw * 0.15));
+      const joined = [];
+      for (const pc of pieces) {
+        const prev = joined[joined.length - 1];
+        if (prev && pc[0] - prev[1] < bw * 0.35) prev[1] = pc[1]; else joined.push([...pc]);
+      }
+      const fr = joined.sort((x, y) => (y[1] - y[0]) - (x[1] - x[0]))[0];
+      if (!fr) continue;
+      const len = fr[1] - fr[0];
+      if (len < bw * 1.15) continue; // not a strip (a single mounted frame or a print)
+      good.push({ a0, a1, bw, s0: fr[0], s1: fr[1], ap });
+    }
+    if (!good.length) continue;
+    const contrast = hi - lo;
+    const score = contrast * good.reduce((s, g) => s + (g.s1 - g.s0) * g.bw, 0);
+    if (!best || score > best.score) best = { vertical, good, score, along, across, lo, hi };
+  }
+  if (!best) return null;
+
+  // 2. frames along each strip
+  const frames = [];
+  let format = '35mm';
+  const evidence = [];
+  for (const st of best.good) {
+    const { a0, a1, bw, s0, s1 } = st;
+    const vertical = best.vertical;
+    // centre of the strip only (35mm sprocket holes sit at the edges)
+    const c0 = a0 + Math.round(bw * 0.3), c1 = a1 - Math.round(bw * 0.3);
+    const len = s1 - s0;
+    const p = new Float32Array(len);
+    for (let v = 0; v < len; v++) { let s = 0; for (let u = c0; u < c1; u++) s += at(u, s0 + v, vertical); p[v] = s / Math.max(1, c1 - c0); }
+    const ps = boxSmooth(p, Math.max(1, Math.round(bw * 0.006)));
+    const base = boxSmooth(ps, Math.max(3, Math.round(bw * 0.18)));
+    const g = new Float32Array(len);
+    for (let i = 0; i < len; i++) g[i] = ps[i] - base[i];
+    const absSorted = Float32Array.from(g, Math.abs).sort();
+    const noise = Math.max(1e-4, absSorted[Math.floor(len * 0.5)]);
+
+    // 35mm or medium format? 35mm has sprocket holes: a strong, fast, regular ripple at the edges
+    const edgeRipple = (u0, u1) => {
+      const e = new Float32Array(len);
+      for (let v = 0; v < len; v++) { let s = 0; for (let u = u0; u < u1; u++) s += at(u, s0 + v, vertical); e[v] = s / Math.max(1, u1 - u0); }
+      // only the fast ripple (sprocket holes repeat every ~4.75 mm = 0.14 of the strip width)
+      const eb = boxSmooth(e, Math.max(2, Math.round(bw * 0.05)));
+      let r = 0; for (let v = 0; v < len; v++) r += Math.abs(e[v] - eb[v]);
+      return r / len;
+    };
+    // sprocket holes repeat at an exact rhythm: strong self-similarity at a lag of ~0.136 strip widths
+    const sprocketRhythm = (u0, u1) => {
+      const e = new Float32Array(len);
+      for (let v = 0; v < len; v++) { let s = 0; for (let u = u0; u < u1; u++) s += at(u, s0 + v, vertical); e[v] = s / Math.max(1, u1 - u0); }
+      const eb = boxSmooth(e, Math.max(2, Math.round(bw * 0.05)));
+      const d = new Float32Array(len); let m = 0;
+      for (let v = 0; v < len; v++) { d[v] = e[v] - eb[v]; m += d[v] * d[v]; }
+      if (m <= 0) return 0;
+      let best = 0;
+      for (let lag = Math.round(bw * 0.11); lag <= Math.round(bw * 0.165); lag++) {
+        let s = 0; for (let v = 0; v + lag < len; v++) s += d[v] * d[v + lag];
+        best = Math.max(best, s / m);
+      }
+      return best;
+    };
+    const ripple = Math.max(edgeRipple(a0 + Math.round(bw * 0.03), a0 + Math.round(bw * 0.12)), edgeRipple(a1 - Math.round(bw * 0.12), a1 - Math.round(bw * 0.03)));
+    const centreRipple = edgeRipple(c0, c1);
+    const rhythm = Math.max(sprocketRhythm(a0 + Math.round(bw * 0.03), a0 + Math.round(bw * 0.12)), sprocketRhythm(a1 - Math.round(bw * 0.12), a1 - Math.round(bw * 0.03)));
+    const is35 = ripple > centreRipple * 1.4 && ripple > 0.02 && rhythm > 0.45;
+    if (!is35) format = 'medium';
+
+    // gaps between pictures: narrow bright lines on negatives (clear film), dark lines on slides.
+    // Find the frame pitch that lines up the most gaps (regular spacing along the strip).
+    const minP = Math.round(bw * (is35 ? 0.9 : 0.6)), maxP = Math.round(bw * (is35 ? 1.3 : 1.7));
+    let fit = null;
+    for (const sgn of [1, -1]) {
+      const sc = new Float32Array(len);
+      for (let i = 0; i < len; i++) sc[i] = Math.max(0, sgn * g[i]) / noise;
+      // allow a couple of pixels of slack
+      const scm = new Float32Array(len);
+      for (let i = 0; i < len; i++) { let m = 0; for (let k = -2; k <= 2; k++) { const j = i + k; if (j >= 0 && j < len && sc[j] > m) m = sc[j]; } scm[i] = m; }
+      for (let P = minP; P <= Math.min(maxP, len); P++) {
+        for (let o = 0; o < P; o++) {
+          let s = 0, c = 0;
+          for (let t = o; t < len; t += P) { s += scm[t]; c++; }
+          if (c < 2) continue;
+          const v = s / c;
+          if (!fit || v > fit.v) fit = { v, P, o, sgn };
+        }
+      }
+    }
+    let P, o;
+    // how sure are we this is film? sprocket holes, or clear regular gaps with dark holder beside the strip
+    const across = best.across;
+    const holderBeside = a0 > across * 0.01 && a1 < across * 0.99;
+    evidence.push(is35 || (fit && fit.v > 5 && holderBeside));
+    if (fit && fit.v > 3) { P = fit.P; o = fit.o; }
+    else {
+      // gaps invisible (e.g. frames touching): fall back to the standard spacing
+      P = Math.round(bw * (is35 ? 38 / 35 : 1.0));
+      const n0 = Math.max(1, Math.round(len / P));
+      P = Math.round(len / n0);
+      o = 0;
+    }
+    // frame edges = gap positions; the film ends count as edges too
+    const gapHalf = P * 0.025;
+    const cuts = [];
+    for (let t = o; t <= len + P * 0.1; t += P) cuts.push(t);
+    // a picture right at the start or end of the film (slides end where the picture ends)
+    if (cuts[0] >= P * 0.8) cuts.unshift(Math.max(cuts[0] - P, -gapHalf));
+    if (len - cuts[cuts.length - 1] >= P * 0.8) cuts.push(Math.min(cuts[cuts.length - 1] + P, len + gapHalf));
+    const crossKeep = is35 ? 0.7 : 0.9;
+    const cu0 = a0 + bw * (1 - crossKeep) / 2, cu1 = a1 - bw * (1 - crossKeep) / 2;
+    for (let k = 0; k + 1 < cuts.length; k++) {
+      let t0 = cuts[k] + gapHalf, t1 = cuts[k + 1] - gapHalf;
+      // keep only whole pictures inside the film
+      if (t0 < -P * 0.05 || t1 > len + P * 0.05) continue;
+      t0 = Math.max(0, t0); t1 = Math.min(len, t1);
+      if (t1 - t0 < P * 0.8) continue;
+      const v0 = s0 + t0, v1 = s0 + t1;
+      frames.push(vertical
+        ? { x: cu0 / w, y: v0 / h, w: (cu1 - cu0) / w, h: (v1 - v0) / h }
+        : { x: v0 / w, y: cu0 / h, w: (v1 - v0) / w, h: (cu1 - cu0) / h });
+    }
+  }
+  if (!frames.length) return null;
+  // confident = safe to split a file automatically; otherwise the boxes are only suggestions
+  const confident = frames.length >= 2 && evidence.length > 0 && evidence.every(Boolean);
+  return { frames, strips: best.good.length, format, vertical: best.vertical, confident };
+}

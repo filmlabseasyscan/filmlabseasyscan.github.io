@@ -1,0 +1,467 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>FilmLab ScanEasy — Scan &amp; Convert Film</title>
+  <meta name="theme-color" content="#16130f" />
+  <link rel="manifest" href="manifest.webmanifest" />
+  <link rel="icon" href="icons/icon-192.png" />
+  <link rel="stylesheet" href="css/app.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand"><span class="logo"></span>FilmLab <span class="brand-sub">ScanEasy</span></div>
+    <button id="scanLight" class="scan-light" title="Scanner status — click to scan"><span class="dot-led"></span><span id="scanLightText">Checking scanner…</span></button>
+    <div class="top-actions">
+      <button id="btnRestoreAll" class="primary" title="Slow, best-quality clean-up of dust, hairs, scratches and water spots">✨ Perfect Restore</button>
+      <button id="btnScan">Scan</button>
+      <button id="btnOpen">Open files</button>
+      <button id="btnWatch" title="Automatically import new scans saved into a folder (e.g. from VueScan, ScanGear, SilverFast or Epson Scan)">Watch folder</button>
+      <span class="sep"></span>
+      <button id="btnExport">Export</button>
+      <button id="btnInstall" class="hidden">Install app</button>
+      <button id="btnHelp" class="ghost" title="Help">?</button>
+    </div>
+    <input type="file" id="fileInput" multiple accept=".tif,.tiff,.jpg,.jpeg,.png,.bmp,.webp,.avif,image/*" hidden />
+  </header>
+
+  <main class="layout">
+    <aside class="strip" id="strip">
+      <div class="strip-head">Roll <span id="frameCount">0</span></div>
+      <div id="frames" class="frames"></div>
+      <div class="strip-actions">
+        <button id="btnSyncAll" title="Copy this frame's color settings to every frame on the roll">Sync to roll</button>
+        <button id="btnCopy" title="Copy settings (Ctrl+C)">Copy</button>
+        <button id="btnPaste" title="Paste settings (Ctrl+V)">Paste</button>
+      </div>
+    </aside>
+
+    <section class="viewer-wrap">
+      <div class="toolbar">
+        <div class="tools" id="tools">
+          <button data-tool="adjust" class="active" title="Adjust (V)">Adjust</button>
+          <button data-tool="crop" title="Crop (C)">Crop</button>
+          <button data-tool="base" title="Pick film base — click the unexposed film border">Film base</button>
+          <button data-tool="neutral" title="White balance — click something that should be neutral grey or white">WB picker</button>
+          <button data-tool="heal" title="Heal brush — paint over spots and dust; it fills them from matching texture nearby (H)">Heal</button>
+          <button data-tool="clone" title="Clone — Alt+click to pick the source, then paint to copy it exactly (S)">Clone</button>
+          <button data-tool="line" title="Scratch line — drag along a scratch or hair to erase it (L)">Scratch line</button>
+        </div>
+        <div class="tools">
+          <button id="btnRotL" title="Rotate left">⟲</button>
+          <button id="btnRotR" title="Rotate right (R)">⟳</button>
+          <button id="btnFlip" title="Flip horizontally (emulsion side)">⇋</button>
+          <button id="btnCompare" title="Split before / after view — drag the divider (B)">Compare</button>
+          <button id="btnBefore" title="Hold to see the original scan (\)">Raw scan</button>
+          <div class="zoom-ctl" title="Zoom: mouse wheel over the photo · drag to move around · double-click for 100%">
+            <button id="zoomOut" title="Zoom out (−)">−</button>
+            <button id="zoomLbl" title="Fit the whole photo (0)">Fit</button>
+            <button id="zoomIn" title="Zoom in (+)">+</button>
+            <button id="zoom100" title="Actual pixels — every detail of the scan (1)">1:1</button>
+          </div>
+        </div>
+      </div>
+      <div class="flow hidden" id="flowBar">
+        <button class="flow-step" id="fsCrop" title="Cut off the film border and holder so only the picture is analysed">① Crop the negative</button>
+        <span class="flow-arrow">→</span>
+        <label class="flow-field">Film stock <select id="flowStock"></select></label>
+        <label class="flow-field">Color model
+          <select id="flowLab">
+            <option value="basic">Basic (neutral)</option>
+            <option value="frontier">Frontier-style</option>
+            <option value="noritsu">Noritsu-style</option>
+          </select>
+        </label>
+        <button class="primary flow-convert" id="btnConvert">② Convert to positive</button>
+        <span class="flow-arrow">→</span>
+        <span class="flow-step" id="fsEdit">③ Fine-tune &amp; export</span>
+        <span class="flow-sp"></span>
+        <button class="small hidden" id="btnBackNeg" title="Show the negative again (to re-crop and re-convert)">↺ Back to negative</button>
+        <button class="small hidden" id="btnConvertAll" title="Convert every negative on the roll with these settings">Convert whole roll</button>
+      </div>
+      <div class="viewer" id="viewer">
+        <div class="canvas-box" id="canvasBox">
+          <canvas id="view"></canvas>
+          <canvas id="detail" class="hidden"></canvas>
+          <canvas id="overlay"></canvas>
+        </div>
+        <div class="empty" id="empty">
+          <div class="empty-card">
+            <h1>Drop film scans here</h1>
+            <p>TIFF (8/16-bit), JPEG, PNG, BMP — negatives, B&amp;W or slides.</p>
+            <div class="empty-btns">
+              <button class="primary" id="emptyScan">Scan from scanner</button>
+              <button id="emptyOpen">Open files</button>
+              <button id="emptySample">Try a sample negative</button>
+            </div>
+            <p class="muted small">Works with any flatbed scanner (e.g. Canon CanoScan 8800F, Epson V600/V850) through the FilmLab Scanner Bridge, or with scans saved from any scanning software.</p>
+          </div>
+        </div>
+        <div class="toolhint" id="toolHint"></div>
+        <div class="busy hidden" id="busy"><div class="spinner"></div><span id="busyText">Working…</span></div>
+      </div>
+      <div class="cropbar hidden" id="cropBar">
+        <label>Aspect
+          <select id="aspectSel">
+            <option value="0">Free</option>
+            <option value="1.5">3:2</option>
+            <option value="0.6667">2:3</option>
+            <option value="1.3333">4:3</option>
+            <option value="0.75">3:4</option>
+            <option value="1">1:1 (6x6)</option>
+            <option value="1.25">5:4</option>
+            <option value="0.8">4:5</option>
+            <option value="1.1667">7:6 (6x7)</option>
+            <option value="1.7778">16:9</option>
+            <option value="2.7">XPan 65:24</option>
+          </select>
+        </label>
+        <button id="cropAuto" title="Find the picture area inside the film border / holder">Auto crop</button>
+        <button id="cropReset">Reset</button>
+        <button id="cropCancel">Cancel</button>
+        <button id="cropApply" class="primary">Apply crop</button>
+      </div>
+    </section>
+
+    <aside class="panel" id="panel">
+      <div class="seg small mode-seg" id="modeEasyPro" title="Easy shows the essentials. Pro shows every tool.">
+        <button data-m="easy">Easy</button><button data-m="pro">Pro</button>
+      </div>
+      <canvas id="hist" width="280" height="90"></canvas>
+      <div class="info" id="info">No image</div>
+
+      <details open class="sec" id="looksSec">
+        <summary>My Looks</summary>
+        <p class="muted small looks-tip">Edit a photo until you love it, then save it as your own look. Click a look to drop it onto any frame — 35mm, 120 or large format.</p>
+        <div class="looks-grid" id="looksGrid"></div>
+        <div class="looks-save">
+          <input type="text" id="lookName" placeholder="Name your look…" maxlength="40" />
+          <button class="primary small" id="btnSaveLook" title="Save this frame's colours, tones, curves, HSL and grain as your own look">＋ Save look</button>
+        </div>
+        <label class="looks-roll"><input type="checkbox" id="lookToRoll" /> Apply to the whole roll</label>
+        <div class="looks-io">
+          <button class="small" id="btnImportLook" title="Load .filmlook files someone shared with you">Import looks</button>
+          <button class="small" id="btnExportLooks" title="Save all your looks into one file to back up or share">Export my looks</button>
+        </div>
+        <input type="file" id="lookFile" accept=".filmlook,.json,application/json" multiple hidden />
+      </details>
+
+      <details open class="sec" id="gradeSec">
+        <summary>Color Grading <span class="badge">NEW</span></summary>
+        <div class="seg small" id="gradeTab">
+          <button data-k="ready" class="active">Ready-made</button><button data-k="wheels">Wheels</button><button data-k="lut">LUTs</button>
+        </div>
+        <div id="gradeReady" class="grade-pane">
+          <p class="muted small looks-tip">Click a grade to try it on your photo. Then read <b>How it’s made</b> and open <b>Wheels</b> to see exactly what it changed — that’s how you learn grading.</p>
+          <div class="grade-grid" id="gradeGrid"></div>
+          <div class="slider" id="gradeAmtWrap"><div class="sl-top"><span>Grade intensity</span><span class="sl-val" id="gradeAmtVal">100</span></div><input type="range" id="gradeAmt" min="0" max="150" step="1" value="100" /></div>
+          <div class="learn hidden" id="gradeLearn"></div>
+          <button class="small" id="btnGradeOff" style="width:100%">Remove grade</button>
+        </div>
+        <div id="gradeWheels" class="grade-pane hidden">
+          <p class="muted small looks-tip">Drag the dot toward a colour to tint that part of the picture. Further from the centre = stronger. Double-click a wheel to reset it.</p>
+          <div class="wheels" id="wheelBox"></div>
+          <div id="wheelSliders"></div>
+          <div class="row"><button class="small" id="btnWheelsReset">Reset all wheels</button></div>
+        </div>
+        <div id="gradeLut" class="grade-pane hidden">
+          <p class="muted small looks-tip">A LUT is a colour recipe file (.cube) — the same ones used in Premiere, DaVinci Resolve and Final Cut. Load any LUT, or save your own grade as a LUT.</p>
+          <div class="lut-list" id="lutList"></div>
+          <div class="slider"><div class="sl-top"><span>LUT strength</span><span class="sl-val" id="lutAmtVal">100</span></div><input type="range" id="lutAmt" min="0" max="100" step="1" value="100" /></div>
+          <div class="looks-io">
+            <button class="small" id="btnLutImport" title="Load one or more .cube LUT files">Import .cube LUT</button>
+            <button class="small" id="btnLutExport" title="Save this photo's complete colour grade as a .cube LUT">Export grade as LUT</button>
+          </div>
+          <input type="file" id="lutFile" accept=".cube" multiple hidden />
+        </div>
+      </details>
+
+      <details open class="sec" id="filmSec">
+        <summary>Film</summary>
+        <label class="row">Film stock
+          <select id="stockSel"></select>
+        </label>
+        <label class="row">Film look
+          <select id="lookSel"></select>
+        </label>
+        <div id="lookSliders"></div>
+        <label class="row">Color model
+          <select id="labSel">
+            <option value="basic">Basic (neutral)</option>
+            <option value="frontier">Frontier-style lab scan</option>
+            <option value="noritsu">Noritsu-style lab scan</option>
+          </select>
+        </label>
+        <label class="row">White balance
+          <select id="wbPresetSel">
+            <option value="neutral">Auto — neutral</option>
+            <option value="warm">Auto — warm</option>
+            <option value="cool">Auto — cool</option>
+            <option value="kodak">Kodak-ish</option>
+            <option value="fuji">Fuji-ish</option>
+          </select>
+        </label>
+        <div id="convSliders"></div>
+        <button id="btnRestore" class="small" style="width:100%;margin-top:4px" title="For faded prints, slides and old photos: rebuilds lost colour and contrast">Restore faded / old photo</button>
+        <div class="seg" id="modeSeg">
+          <button data-mode="color">Color neg</button>
+          <button data-mode="bw">B&amp;W neg</button>
+          <button data-mode="slide">Slide / positive</button>
+        </div>
+        <div id="colorModelRow" class="row">
+          <span>Color balance</span>
+          <div class="seg small" id="cmSeg">
+            <button data-cm="smart" title="Recommended: removes the orange film base and aligns the colour layers like a darkroom print">Smart</button>
+            <button data-cm="auto" title="Stretch each colour channel separately (can fix badly faded film)">Per-channel</button>
+            <button data-cm="base" title="Use the sampled film base (orange mask) and keep channels linked — truer colour for consistent rolls">Film base</button>
+          </div>
+        </div>
+        <div class="row" id="baseRow">
+          <span>Film base</span>
+          <span class="swatch" id="baseSwatch" title="Sampled film base colour"></span>
+          <button id="btnPickBase" class="small">Pick</button>
+        </div>
+        <label class="row check hidden" id="autoLevelsRow"><input type="checkbox" id="autoLevels" /> Auto levels</label>
+      </details>
+
+      <details open class="sec">
+        <summary>Tone</summary>
+        <label class="row">Profile
+          <select id="toneSel"></select>
+        </label>
+        <div id="toneSliders"></div>
+      </details>
+
+      <details open class="sec" id="colorSec">
+        <summary>Color</summary>
+        <div id="colorSliders"></div>
+        <div class="row"><button id="btnWB" class="small">WB picker</button><button id="btnWBReset" class="small">Reset WB</button></div>
+      </details>
+
+      <details class="sec pro-only" id="ctoneSec">
+        <summary>Color by tone</summary>
+        <div class="seg small" id="ctTab">
+          <button data-k="sh" class="active">Shadows</button><button data-k="mid">Midtones</button><button data-k="hl">Highlights</button>
+        </div>
+        <div id="ctSliders"></div>
+      </details>
+
+      <details class="sec pro-only" id="headSec">
+        <summary>Color head (C / M / Y)</summary>
+        <div id="headSliders"></div>
+      </details>
+
+      <details class="sec hidden" id="bwSec">
+        <summary>B&amp;W toning</summary>
+        <label class="row">Tone
+          <select id="toningSel">
+            <option value="">Neutral</option>
+            <option value="sepia">Sepia</option>
+            <option value="selenium">Selenium</option>
+            <option value="cool">Cool</option>
+          </select>
+        </label>
+      </details>
+
+      <details open class="sec">
+        <summary>Dust &amp; scratches <span class="badge">AI</span></summary>
+        <label class="row check"><input type="checkbox" id="dustOn" /> Auto remove dust &amp; scratches</label>
+        <div id="dustSliders"></div>
+        <label class="row">Detect
+          <select id="dustMode">
+            <option value="dark">Dust (dark specks in scan)</option>
+            <option value="both">Dust + bright scratches</option>
+            <option value="bright">White specks only (already-converted positives)</option>
+          </select>
+        </label>
+        <label class="row check"><input type="checkbox" id="spotsOn" /> Also fix water spots &amp; soft blotches</label>
+        <label class="row check"><input type="checkbox" id="showMask" /> Show what will be fixed (red)</label>
+        <div id="brushSliders"></div>
+        <div class="row"><button id="btnHeal" class="small">Heal brush</button><button id="btnUndoStroke" class="small">Undo spot</button><button id="btnClearStrokes" class="small">Clear spots</button></div>
+      </details>
+
+      <details class="sec pro-only" id="curveSec">
+        <summary>Tone curve</summary>
+        <div class="seg small" id="curveCh">
+          <button data-ch="rgb" class="active">RGB</button><button data-ch="r">Red</button><button data-ch="g">Green</button><button data-ch="b">Blue</button>
+        </div>
+        <canvas id="curveCanvas"></canvas>
+        <div class="row small muted">Click to add a point, drag to move, double-click to remove. <button id="curveReset" class="small">Reset</button></div>
+      </details>
+
+      <details class="sec pro-only" id="hslSec">
+        <summary>Color mixer (HSL)</summary>
+        <div class="seg small" id="hslTab">
+          <button data-k="hue" class="active">Hue</button><button data-k="sat">Saturation</button><button data-k="lum">Luminance</button>
+        </div>
+        <div id="hslSliders"></div>
+      </details>
+
+      <details open class="sec">
+        <summary>Grain &amp; noise</summary>
+        <div id="grainSliders"></div>
+      </details>
+
+      <details class="sec pro-only">
+        <summary>Detail &amp; effects</summary>
+        <div id="detailSliders"></div>
+        <div id="effectSliders"></div>
+      </details>
+
+      <details class="sec pro-only">
+        <summary>Levels analysis</summary>
+        <div id="levelSliders"></div>
+      </details>
+
+      <div class="panel-foot">
+        <button id="btnReset">Reset frame</button>
+        <button id="btnUndo" title="Ctrl+Z">Undo</button>
+        <button id="btnRedo" title="Ctrl+Y">Redo</button>
+      </div>
+    </aside>
+  </main>
+
+  <!-- Scan dialog -->
+  <dialog id="scanDlg" class="dlg wide">
+    <div class="dlg-head"><h2>Scan</h2><button class="ghost close" data-close>✕</button></div>
+    <div class="scan-body">
+      <div class="scan-side">
+        <div class="bridge" id="bridgeStatus">Checking scanner bridge…</div>
+        <label>Scanner <select id="devSel"></select></label>
+        <label>Source <select id="itemSel"></select></label>
+        <label>What are you scanning?
+          <select id="scanStock"></select>
+        </label>
+        <label>Resolution (DPI)
+          <select id="dpiSel">
+            <option>300</option><option>600</option><option>1200</option><option selected>2400</option><option>3200</option><option>4800</option>
+          </select>
+        </label>
+        <label>Bit depth
+          <select id="depthSel">
+            <option value="48" selected>48-bit colour (16-bit per channel, best)</option>
+            <option value="24">24-bit colour</option>
+            <option value="16">16-bit greyscale</option>
+            <option value="8">8-bit greyscale</option>
+          </select>
+        </label>
+        <div id="capsNote" class="bridge bad small" style="margin-top:10px"></div>
+        <label class="check"><input type="checkbox" id="useDialog" /> Use the scanner's own window instead</label>
+        <p class="muted small">Tip: for film on a CanoScan 8800F put the strip in the film holder, remove the reflective mat from the lid and choose the <b>Film / Transparency</b> source if your driver offers it. Preview, then drag a box around each frame.</p>
+        <div class="scan-btns">
+          <button id="btnPreviewScan">Preview</button>
+          <button id="btnDoScan" class="primary">Scan</button>
+        </div>
+        <div id="scanProgress" class="muted small"></div>
+      </div>
+      <div class="scan-preview">
+        <div class="sp-box" id="spBox">
+          <canvas id="spCanvas"></canvas>
+          <div class="sp-empty" id="spEmpty">Click <b>Preview</b> to see the scanner bed, then drag boxes around the frames you want.<br />No boxes = scan the whole area.</div>
+        </div>
+        <div class="sp-foot"><span id="regionCount">0 frames selected</span> <button id="btnClearRegions" class="small">Clear boxes</button></div>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- Perfect Restore -->
+  <dialog id="restoreDlg" class="dlg">
+    <div class="dlg-head"><h2>✨ Perfect Restore</h2><button class="ghost close" data-close>✕</button></div>
+    <p class="muted small" style="margin-top:0">Takes its time on purpose: it searches the whole photo at full resolution for dust, hairs, scratches and water spots, then rebuilds each one by copying real film texture from right next to it. Your colours are kept — you can still adjust everything afterwards.</p>
+    <label>What kind of scan is this?
+      <select id="rsKind">
+        <option value="bright">A negative my scanner software already turned positive (dust looks white)</option>
+        <option value="dark">A slide, or a raw negative scan (dust looks dark)</option>
+        <option value="both">Not sure (look for both)</option>
+      </select>
+    </label>
+    <label>How much clean-up?
+      <select id="rsStrength">
+        <option value="gentle">Gentle — only obvious dust</option>
+        <option value="standard" selected>Standard — recommended</option>
+        <option value="strong">Strong — very dusty or scratched film</option>
+      </select>
+    </label>
+    <label class="check"><input type="checkbox" id="rsSpots" checked /> Remove water spots &amp; soft blotches</label>
+    <label class="check"><input type="checkbox" id="rsFinish" checked /> Finish gently: light film look, clean grain, crisp detail</label>
+    <div id="rsRun" class="hidden">
+      <div class="rs-bar"><div id="rsFill"></div></div>
+      <div id="rsText" class="small"></div>
+      <div id="rsTime" class="muted small"></div>
+    </div>
+    <div class="dlg-btns">
+      <button data-close id="rsCancel">Close</button>
+      <button id="rsStart" class="primary">Start restore</button>
+    </div>
+  </dialog>
+
+  <!-- Direct USB setup help -->
+  <dialog id="usbHelpDlg" class="dlg wide">
+    <div class="dlg-head"><h2>Set up direct USB scanning (one time)</h2><button class="ghost close" data-close>✕</button></div>
+    <div class="help">
+      <p>FilmLab has its own driver for the CanoScan 8800F. It turns on the film backlight itself and scans up to 4800 dpi in 48-bit, with no Canon software. To let the browser talk to the scanner, Windows must use Microsoft's generic <b>WinUSB</b> driver for it instead of Canon's:</p>
+      <h3>1. Install WinUSB for the scanner</h3>
+      <p>Download <b>Zadig</b> from <code>zadig.akeo.ie</code> (free, open source) and run it. Click <i>Options → List All Devices</i>, choose <b>CanoScan 8800F</b> (USB ID <code>04A9 1901</code>), set the driver on the right to <b>WinUSB</b>, and click <b>Replace Driver</b>.</p>
+      <h3>2. Connect in FilmLab</h3>
+      <p>Open <b>Scan</b>, choose <i>FilmLab direct USB</i>, press <b>Preview</b>, and pick the scanner in the box Chrome/Edge shows. That's it — it remembers the scanner next time.</p>
+      <h3>Going back to Canon's driver</h3>
+      <p>While WinUSB is active, ScanGear and the Windows scanner app can't see the scanner. To switch back: Device Manager → right-click <i>CanoScan 8800F</i> → <i>Uninstall device</i> → tick <i>Delete the driver software</i> → unplug and re-plug the scanner.</p>
+    </div>
+  </dialog>
+
+  <!-- Export dialog -->
+  <dialog id="exportDlg" class="dlg">
+    <div class="dlg-head"><h2>Export</h2><button class="ghost close" data-close>✕</button></div>
+    <label>Format
+      <select id="fmtSel">
+        <option value="jpeg">JPEG (8-bit)</option>
+        <option value="tiff16">TIFF 16-bit (best for editing)</option>
+        <option value="tiff8">TIFF 8-bit</option>
+        <option value="png">PNG 8-bit</option>
+      </select>
+    </label>
+    <label id="qualRow">JPEG quality <input type="range" id="qualSel" min="60" max="100" value="95" /> <span id="qualVal">95</span></label>
+    <label>Size
+      <select id="sizeSel">
+        <option value="0">Full resolution</option>
+        <option value="6000">Large (max 6000 px)</option>
+        <option value="3000">Medium (max 3000 px)</option>
+        <option value="2048">Web / Instagram (max 2048 px)</option>
+      </select>
+    </label>
+    <label>Print size tag (DPI) <input type="number" id="dpiOut" value="300" min="72" max="4800" /></label>
+    <label>Which frames
+      <select id="whichSel">
+        <option value="current">This frame</option>
+        <option value="all">All frames on the roll</option>
+      </select>
+    </label>
+    <label class="check" id="folderRow"><input type="checkbox" id="toFolder" /> Save into a folder I choose</label>
+    <div class="dlg-btns">
+      <button data-close>Cancel</button>
+      <button id="btnDoExport" class="primary">Export</button>
+    </div>
+    <div id="exportProgress" class="muted small"></div>
+  </dialog>
+
+  <!-- Help dialog -->
+  <dialog id="helpDlg" class="dlg wide">
+    <div class="dlg-head"><h2>How FilmLab works</h2><button class="ghost close" data-close>✕</button></div>
+    <div class="help">
+      <h3>1. Get your film in</h3>
+      <p><b>Scan directly:</b> run <code>Start-FilmLab.cmd</code> (Windows). It starts the small FilmLab Scanner Bridge that talks to any WIA scanner — Canon CanoScan 8800F, 9000F, LiDE, Epson Perfection V-series, HP and more — and opens this app.</p>
+      <p><b>Or use any scanning software</b> (VueScan, SilverFast, Canon ScanGear, Epson Scan, a camera + light pad): save TIFFs, then <i>Open files</i>, drag &amp; drop, or <i>Watch folder</i> so new scans appear automatically. Scan negatives as a <b>positive / no colour correction, 48-bit</b> for best results.</p>
+      <h3>2. Convert</h3>
+      <p>Pick your film stock. FilmLab removes the orange mask, inverts in film density (like a darkroom print), balances each colour layer and applies the stock's look. Use <b>Crop</b> to cut off the film holder so the borders don't skew the colours. <b>Film base</b> mode uses the sampled orange mask for consistent colour across a roll.</p>
+      <h3>3. Clean up</h3>
+      <p>Turn on <b>Auto remove dust &amp; scratches</b>, tick <i>Show what will be fixed</i> and raise sensitivity until the specks turn red but picture detail doesn't. Paint anything left with the <b>Heal brush</b>.</p>
+      <h3>Shortcuts</h3>
+      <p><kbd>←</kbd>/<kbd>→</kbd> frames · <kbd>C</kbd> crop · <kbd>H</kbd> heal · <kbd>R</kbd> rotate · hold <kbd>\</kbd> before/after · <kbd>Ctrl+Z</kbd> undo · <kbd>Ctrl+C</kbd>/<kbd>Ctrl+V</kbd> copy/paste settings · double-click a slider to reset it.</p>
+    </div>
+  </dialog>
+
+  <div class="toast hidden" id="toast"></div>
+  <script type="module" src="js/app.js"></script>
+</body>
+</html>
