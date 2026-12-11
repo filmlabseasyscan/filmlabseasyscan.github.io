@@ -54,7 +54,7 @@ export class CanoScan8800F {
     const iface = d.configuration.interfaces[0];
     try { await d.claimInterface(iface.interfaceNumber); }
     catch (e) {
-      throw new ScanError('Windows is still using Canon\'s driver for the scanner. Switch it to WinUSB first (see “Set up direct USB” in the Scan dialog). ' + e.message);
+      throw new ScanError('The scanner is busy: another FilmLab tab or window (or another program) is using it. Close the other FilmLab tabs and try again. (First time on Windows? Switch the scanner to the FilmLab USB driver: Scan → “Set up direct USB”.)');
     }
     this.ifaceNo = iface.interfaceNumber;
     const eps = iface.alternate.endpoints;

@@ -488,7 +488,7 @@ function splitIntoFrames(fr, r, strip) {
   if (state.cur === idx || state.cur < 0) state.cur = idx;
   renderStrip();
   if (made.includes(curFrame())) { syncUI(); render(); }
-  toast(`Found ${made.length} frames on ${strip.strips} strip${strip.strips > 1 ? 's' : ''} in “${original}” — each picture is now its own photo. Press Convert whole roll to develop them all.`, false, 7000);
+  toast(`Found ${made.length} frames on ${strip.strips} strip${strip.strips > 1 ? 's' : ''} in “${original}”${strip.blanks ? ` (skipped ${strip.blanks} blank)` : ''} — each picture is now its own photo. Press Convert whole roll to develop them all.`, false, 7000);
 }
 
 // Thumbnail of a frame exactly as it is cropped / rotated (frames cut from one strip scan included).
@@ -1892,12 +1892,10 @@ $('scanLight').addEventListener('click', async () => {
 async function autoConnectScanner(announce) {
   try {
     if (!USB.webUsbSupported()) return checkScannerLight();
+    // only check that the scanner is there; it is taken (claimed) when you actually scan, so several
+    // FilmLab tabs or windows never fight over it
     const paired = await USB.pairedScanner();
-    if (paired) {
-      usbScanner = null;
-      await getUsbScanner(false);
-      if (announce) toast('Scanner connected — ready to scan. Click the green light or Scan.', false, 5000);
-    }
+    if (paired && announce) toast('Scanner connected — ready to scan. Click the green light or Scan.', false, 5000);
   } catch (e) { console.warn('auto-connect', e); }
   checkScannerLight();
 }
@@ -2059,10 +2057,13 @@ const USB_DEVICE = {
 };
 let usbScanner = null;
 async function getUsbScanner(ask) {
-  if (usbScanner) return usbScanner;
-  usbScanner = await USB.pairedScanner();
-  if (!usbScanner && ask) usbScanner = await USB.requestScanner();
-  if (usbScanner) { await usbScanner.open(); }
+  if (usbScanner && usbScanner.epOut != null) return usbScanner;
+  let sc = await USB.pairedScanner();
+  if (!sc && ask) sc = await USB.requestScanner();
+  if (!sc) { usbScanner = null; return null; }
+  // only a fully opened scanner is kept: a half-open one made scans fail with "endpoint out of range"
+  try { await sc.open(); } catch (e) { usbScanner = null; try { await sc.close(); } catch {} throw e; }
+  usbScanner = sc;
   return usbScanner;
 }
 const isUsb = () => $('devSel').value === 'usb:8800f';
@@ -2300,7 +2301,7 @@ function autoMarkFrames(film) {
     const det = detectFilmFrames(pv.data, pv.w, pv.h);
     if (det && det.frames.length) {
       scanState.regions = det.frames;
-      msg = `Found ${det.frames.length} frame${det.frames.length > 1 ? 's' : ''} on ${det.strips} strip${det.strips > 1 ? 's' : ''}${det.format === '35mm' ? ' (35mm)' : ''} — all marked. Right-click a box to skip it, drag to add one, then press Scan.`;
+      msg = `Found ${det.frames.length} frame${det.frames.length > 1 ? 's' : ''} on ${det.strips} strip${det.strips > 1 ? 's' : ''}${det.format === '35mm' ? ' (35mm)' : ''}${det.blanks ? `, skipped ${det.blanks} blank frame${det.blanks > 1 ? 's' : ''}` : ''} — all marked. Right-click a box to skip it, drag to add one, then press Scan.`;
     } else msg = 'No film strips found automatically — drag a box around each frame you want to scan.';
   }
   drawScanPreview();
@@ -2402,4 +2403,4 @@ document.addEventListener('keyup', (e) => { if (e.key === '\\' && state.before) 
 syncUI();
 renderStrip();
 // debugging / automation hook
-window.filmlab = { state, importFiles, render, P };
+window.filmlab = { state, importFiles, render, P, scanState };

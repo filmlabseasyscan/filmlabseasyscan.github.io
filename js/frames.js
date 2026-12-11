@@ -109,6 +109,7 @@ export function detectFilmFrames(rgb, w, h) {
   const frames = [];
   let format = '35mm';
   const evidence = [];
+  let blanks = 0;
   for (const st of best.good) {
     const { a0, a1, bw, s0, s1 } = st;
     const vertical = best.vertical;
@@ -180,21 +181,35 @@ export function detectFilmFrames(rgb, w, h) {
     const holderBeside = a0 > across * 0.01 && a1 < across * 0.99;
     // a real gap between pictures is a straight line right across the film: at the gap, nearly
     // every point across the strip is brighter (negative) / darker (slide) than just beside it.
-    // A bright sky band or a dark shadow inside one photo is not.
-    let straight = 0;
-    if (fit && fit.v > 5) {
-      const d = Math.max(3, Math.round(fit.P * 0.08));
+    // A bright sky band, a shadow inside one photo, or the middle of a blank frame is not.
+    const straightAt = (PP, oo, sgn) => {
+      const d = Math.max(3, Math.round(PP * 0.08));
       let n = 0, ok = 0;
-      for (let t = fit.o; t < len; t += fit.P) {
+      for (let t = oo; t < len; t += PP) {
         if (t - d < 0 || t + d >= len) continue;
         let hit = 0, tot = 0;
-        for (let u = a0 + Math.round(bw * 0.1); u < a1 - Math.round(bw * 0.1); u++) {
+        // middle of the film only: 35mm sprocket holes along the edges are not part of the gap
+        for (let u = a0 + Math.round(bw * 0.2); u < a1 - Math.round(bw * 0.2); u++) {
           const c = at(u, s0 + t, vertical), side = (at(u, s0 + t - d, vertical) + at(u, s0 + t + d, vertical)) / 2;
-          tot++; if (fit.sgn * (c - side) > 0.01) hit++;
+          tot++; if (sgn * (c - side) > 0.01) hit++;
         }
         n++; if (tot && hit / tot > 0.7) ok++;
       }
-      straight = n ? ok / n : 0;
+      return n ? ok / n : 0;
+    };
+    let straight = 0;
+    if (fit && fit.v > 3) {
+      straight = straightAt(fit.P, fit.o, fit.sgn);
+      // Blank (unexposed) frames are as clear as the gaps, so half the real spacing can look right:
+      // if only some cuts are real gaps but doubling the spacing makes them all real, double it.
+      for (let rep = 0; rep < 2 && !is35 && straight < 0.65 && fit.P * 2 <= bw * 2.7; rep++) {
+        const P2 = fit.P * 2;
+        const sA = straightAt(P2, fit.o, fit.sgn), sB = straightAt(P2, fit.o + fit.P, fit.sgn);
+        const s2 = Math.max(sA, sB);
+        if (s2 < straight + 0.2) break;
+        fit = { ...fit, P: P2, o: sA >= sB ? fit.o : fit.o + fit.P };
+        straight = s2;
+      }
     }
     evidence.push(is35 || (fit && fit.v > 5 && holderBeside && straight >= 0.75));
     if (fit && fit.v > 3) { P = fit.P; o = fit.o; }
@@ -214,6 +229,7 @@ export function detectFilmFrames(rgb, w, h) {
     if (len - cuts[cuts.length - 1] >= P * 0.8) cuts.push(Math.min(cuts[cuts.length - 1] + P, len + gapHalf));
     const crossKeep = is35 ? 0.7 : 0.9;
     const cu0 = a0 + bw * (1 - crossKeep) / 2, cu1 = a1 - bw * (1 - crossKeep) / 2;
+    const stripFrames = [];
     for (let k = 0; k + 1 < cuts.length; k++) {
       let t0 = cuts[k] + gapHalf, t1 = cuts[k + 1] - gapHalf;
       // keep only whole pictures inside the film
@@ -221,13 +237,26 @@ export function detectFilmFrames(rgb, w, h) {
       t0 = Math.max(0, t0); t1 = Math.min(len, t1);
       if (t1 - t0 < P * 0.8) continue;
       const v0 = s0 + t0, v1 = s0 + t1;
-      frames.push(vertical
+      // how much is going on inside this frame? (blank, unexposed frames are flat)
+      let sum = 0, sum2 = 0, cnt = 0;
+      const iu0 = Math.round(cu0 + (cu1 - cu0) * 0.15), iu1 = Math.round(cu1 - (cu1 - cu0) * 0.15);
+      const iv0 = Math.round(v0 + (v1 - v0) * 0.15), iv1 = Math.round(v1 - (v1 - v0) * 0.15);
+      for (let v = iv0; v < iv1; v += 2) for (let u = iu0; u < iu1; u += 2) { const x = at(u, v, vertical); sum += x; sum2 += x * x; cnt++; }
+      const sd = cnt ? Math.sqrt(Math.max(0, sum2 / cnt - (sum / cnt) ** 2)) : 0;
+      stripFrames.push({ sd, box: vertical
         ? { x: cu0 / w, y: v0 / h, w: (cu1 - cu0) / w, h: (v1 - v0) / h }
-        : { x: v0 / w, y: cu0 / h, w: (v1 - v0) / w, h: (cu1 - cu0) / h });
+        : { x: v0 / w, y: cu0 / h, w: (v1 - v0) / w, h: (cu1 - cu0) / h } });
+    }
+    // drop blank (unexposed) frames: far flatter than the pictures on the same film
+    const sds = stripFrames.map((f) => f.sd).sort((x, y) => x - y);
+    const typical = sds.length ? sds[Math.floor(sds.length * 0.75)] : 0;
+    for (const f of stripFrames) {
+      if (f.sd < 0.02 && f.sd < typical * 0.35) blanks++;
+      else frames.push(f.box);
     }
   }
   if (!frames.length) return null;
   // confident = safe to split a file automatically; otherwise the boxes are only suggestions
   const confident = frames.length >= 2 && evidence.length > 0 && evidence.every(Boolean);
-  return { frames, strips: best.good.length, format, vertical: best.vertical, confident };
+  return { frames, strips: best.good.length, format, vertical: best.vertical, confident, blanks };
 }
