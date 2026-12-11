@@ -1,7 +1,7 @@
 {
   "name": "filmlab",
   "productName": "FilmLab ScanEasy",
-  "version": "1.0.8",
+  "version": "1.0.9",
   "description": "Free film scanning, negative conversion, restoration and colour grading.",
   "homepage": "https://filmlabseasyscan.github.io/",
   "author": {
@@ -49,6 +49,7 @@
       }
     ],
     "icon": "../icons/icon-512.png",
+    "afterPack": "build/adhoc-sign.js",
     "win": {
       "target": [
         {
@@ -93,6 +94,9 @@
         }
       ],
       "category": "public.app-category.photography",
+      "identity": null,
+      "hardenedRuntime": false,
+      "gatekeeperAssess": false,
       "artifactName": "FilmLab-ScanEasy-Mac.${ext}"
     },
     "linux": {

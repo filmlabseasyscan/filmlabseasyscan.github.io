@@ -38,6 +38,29 @@ jobs:
       - run: npx electron-builder --publish never
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+      # Mac: open the finished .dmg like a user would and make sure the app really starts
+      - name: Check the Mac app starts
+        if: runner.os == 'macOS'
+        run: |
+          set -e
+          hdiutil attach dist/*.dmg -nobrowse -mountpoint /tmp/fl
+          APP="/tmp/fl/FilmLab ScanEasy.app"
+          codesign --verify --deep --strict --verbose=2 "$APP"
+          lipo -archs "$APP/Contents/MacOS/FilmLab ScanEasy"
+          rm -rf /tmp/flapp && mkdir /tmp/flapp && cp -R "$APP" /tmp/flapp/
+          hdiutil detach /tmp/fl
+          open -a "/tmp/flapp/FilmLab ScanEasy.app"
+          sleep 25
+          if pgrep -f "FilmLab ScanEasy.app/Contents/MacOS" >/dev/null; then echo "App is running"; else echo "App did not start"; exit 1; fi
+          screencapture -x /tmp/flapp/screen.png || true
+          pkill -f "FilmLab ScanEasy.app" || true
+      - name: Upload Mac check screenshot
+        if: runner.os == 'macOS' && always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: mac-check-screenshot
+          path: /tmp/flapp/screen.png
+          if-no-files-found: ignore
       - id: upload
         uses: actions/upload-artifact@v4
         with:
