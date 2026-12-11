@@ -54,12 +54,24 @@ export function detectFilmFrames(rgb, w, h) {
     if (hi - lo < 0.04) continue;
     // anything clearly lighter than the black holder is film (slides can be dark, so stay low)
     let bands = runs(sp, lo + (hi - lo) * 0.15, Math.max(4, across * 0.02));
+    // How much of each line across the glass is solid holder black along its WHOLE length?
+    // The gap between two strips in a holder is (close to 100 %); the darker middle of one strip
+    // is not (the clear film between pictures interrupts it every frame).
+    const holderLvl = lo + (hi - lo) * 0.12;
+    const darkFrac = new Float32Array(across);
+    for (let u = 0; u < across; u++) {
+      let c = 0, t = 0;
+      for (let v = 0; v < along; v += 2) { t++; if (at(u, v, vertical) < holderLvl) c++; }
+      darkFrac[u] = c / t;
+    }
     // a strip's dark picture area between its bright sprocket edges is not a gap between strips:
-    // merge bands separated by less than a third of their width
+    // merge neighbouring bands only when the line between them is NOT holder
     const merged = [];
     for (const b of bands) {
       const prev = merged[merged.length - 1];
-      if (prev && b[0] - prev[1] < Math.min(prev[1] - prev[0], b[1] - b[0]) * 0.6 + across * 0.01) prev[1] = b[1];
+      let gapIsHolder = false;
+      if (prev) { for (let u = prev[1]; u < b[0]; u++) if (darkFrac[u] > 0.8) { gapIsHolder = true; break; } }
+      if (prev && !gapIsHolder && b[0] - prev[1] < Math.min(prev[1] - prev[0], b[1] - b[0]) * 0.6 + across * 0.01) prev[1] = b[1];
       else merged.push([...b]);
     }
     bands = merged.filter(([a, b]) => b - a >= Math.max(8, across * 0.06));
@@ -140,7 +152,7 @@ export function detectFilmFrames(rgb, w, h) {
     const centreRipple = edgeRipple(c0, c1);
     const rhythm = Math.max(sprocketRhythm(a0 + Math.round(bw * 0.03), a0 + Math.round(bw * 0.12)), sprocketRhythm(a1 - Math.round(bw * 0.12), a1 - Math.round(bw * 0.03)));
     const is35 = ripple > centreRipple * 1.4 && ripple > 0.02 && rhythm > 0.45;
-    if (!is35) format = 'medium';
+    if (!is35) format = 'film'; // no sprocket holes visible (holder covers them, or 120): don't guess the size
 
     // gaps between pictures: narrow bright lines on negatives (clear film), dark lines on slides.
     // Find the frame pitch that lines up the most gaps (regular spacing along the strip).
@@ -166,7 +178,25 @@ export function detectFilmFrames(rgb, w, h) {
     // how sure are we this is film? sprocket holes, or clear regular gaps with dark holder beside the strip
     const across = best.across;
     const holderBeside = a0 > across * 0.01 && a1 < across * 0.99;
-    evidence.push(is35 || (fit && fit.v > 5 && holderBeside));
+    // a real gap between pictures is a straight line right across the film: at the gap, nearly
+    // every point across the strip is brighter (negative) / darker (slide) than just beside it.
+    // A bright sky band or a dark shadow inside one photo is not.
+    let straight = 0;
+    if (fit && fit.v > 5) {
+      const d = Math.max(3, Math.round(fit.P * 0.08));
+      let n = 0, ok = 0;
+      for (let t = fit.o; t < len; t += fit.P) {
+        if (t - d < 0 || t + d >= len) continue;
+        let hit = 0, tot = 0;
+        for (let u = a0 + Math.round(bw * 0.1); u < a1 - Math.round(bw * 0.1); u++) {
+          const c = at(u, s0 + t, vertical), side = (at(u, s0 + t - d, vertical) + at(u, s0 + t + d, vertical)) / 2;
+          tot++; if (fit.sgn * (c - side) > 0.01) hit++;
+        }
+        n++; if (tot && hit / tot > 0.7) ok++;
+      }
+      straight = n ? ok / n : 0;
+    }
+    evidence.push(is35 || (fit && fit.v > 5 && holderBeside && straight >= 0.75));
     if (fit && fit.v > 3) { P = fit.P; o = fit.o; }
     else {
       // gaps invisible (e.g. frames touching): fall back to the standard spacing

@@ -2300,7 +2300,7 @@ function autoMarkFrames(film) {
     const det = detectFilmFrames(pv.data, pv.w, pv.h);
     if (det && det.frames.length) {
       scanState.regions = det.frames;
-      msg = `Found ${det.frames.length} frame${det.frames.length > 1 ? 's' : ''} on ${det.strips} strip${det.strips > 1 ? 's' : ''} (${det.format === '35mm' ? '35mm' : 'medium format / slides'}) — all marked. Right-click a box to skip it, drag to add one, then press Scan.`;
+      msg = `Found ${det.frames.length} frame${det.frames.length > 1 ? 's' : ''} on ${det.strips} strip${det.strips > 1 ? 's' : ''}${det.format === '35mm' ? ' (35mm)' : ''} — all marked. Right-click a box to skip it, drag to add one, then press Scan.`;
     } else msg = 'No film strips found automatically — drag a box around each frame you want to scan.';
   }
   drawScanPreview();

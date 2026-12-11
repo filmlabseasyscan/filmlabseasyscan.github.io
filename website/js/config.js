@@ -3,6 +3,6 @@
 // The download buttons point to the newest release built by .github/workflows/release.yml.
 window.FILMLAB_SITE = {
   GITHUB_REPO: 'filmlabseasyscan/filmlabseasyscan.github.io',
-  VERSION: '1.0.2',
+  VERSION: '1.0.3',
   CONTACT_EMAIL: '', // optional: shown in the footer if filled in
 };
