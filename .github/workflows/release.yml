@@ -5,7 +5,15 @@ name: Build desktop apps
 on:
   push:
     tags: ['v*']
+  # "Run workflow" button: rebuild an existing version, e.g. only the Mac app on another runner
   workflow_dispatch:
+    inputs:
+      tag:
+        description: Version tag to rebuild and attach to (e.g. v1.0.11)
+        required: true
+      runners:
+        description: Runners as a JSON list
+        default: '["macos-14"]'
 
 permissions:
   contents: write
@@ -16,7 +24,7 @@ jobs:
       fail-fast: false
       matrix:
         # Intel Mac runner (the Apple Silicon pool was often full); the universal build runs on both kinds of Mac
-        os: [windows-latest, macos-15-intel, ubuntu-latest]
+        os: ${{ fromJSON(inputs.runners || '["windows-latest", "macos-15-intel", "ubuntu-latest"]') }}
     runs-on: ${{ matrix.os }}
     env:
       # SignPath code signing switches itself on once the SIGNPATH_API_TOKEN secret exists
@@ -26,6 +34,8 @@ jobs:
         working-directory: desktop
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag || github.ref }}
       - uses: actions/setup-node@v4
         with:
           node-version: 20
@@ -73,7 +83,7 @@ jobs:
           if-no-files-found: error
       # Windows: free code signing by SignPath Foundation (manual approval in SignPath for each release)
       - name: Sign the Windows installer (SignPath)
-        if: runner.os == 'Windows' && startsWith(github.ref, 'refs/tags/') && env.SIGNPATH_ENABLED == 'true'
+        if: runner.os == 'Windows' && (startsWith(github.ref, 'refs/tags/') || inputs.tag != '') && env.SIGNPATH_ENABLED == 'true'
         uses: signpath/github-action-submit-signing-request@v1
         with:
           api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
@@ -85,14 +95,14 @@ jobs:
           wait-for-completion-timeout-in-seconds: 86400
           output-artifact-directory: desktop/dist-signed
       - name: Use the signed installer
-        if: runner.os == 'Windows' && startsWith(github.ref, 'refs/tags/') && env.SIGNPATH_ENABLED == 'true'
+        if: runner.os == 'Windows' && (startsWith(github.ref, 'refs/tags/') || inputs.tag != '') && env.SIGNPATH_ENABLED == 'true'
         shell: pwsh
         working-directory: desktop
         run: Copy-Item dist-signed/*.exe dist/ -Force
       # each system publishes its own installer as soon as it is built, so a slow or busy
       # Mac queue never holds back the Windows and Linux downloads
       - name: Add installer to the release
-        if: startsWith(github.ref, 'refs/tags/')
+        if: (startsWith(github.ref, 'refs/tags/') || inputs.tag != '')
         uses: softprops/action-gh-release@v2
         with:
           files: |
@@ -100,4 +110,5 @@ jobs:
             desktop/dist/*.dmg
             desktop/dist/*.AppImage
             desktop/dist/*.deb
+          tag_name: ${{ inputs.tag || github.ref_name }}
           make_latest: true
