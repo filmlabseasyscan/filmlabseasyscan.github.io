@@ -1,5 +1,5 @@
 // Offline cache so the installed app opens and converts film without internet.
-const CACHE = 'filmlab-v6';
+const CACHE = 'filmlab-v7';
 const SHELL = [
   './', './index.html', './css/app.css', './manifest.webmanifest',
   './js/app.js', './js/pipeline.js', './js/decode.js', './js/encode.js', './js/filmstocks.js', './js/scanner.js', './js/worker.js', './js/sample.js', './js/grades.js', './js/restore.js', './js/canon8800f.js', './js/frames.js',

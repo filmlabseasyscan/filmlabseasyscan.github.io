@@ -32,7 +32,8 @@ function runs(p, thr, minLen) {
   return out;
 }
 
-export function detectFilmFrames(rgb, w, h) {
+export function detectFilmFrames(rgb, w, h, opts = {}) {
+  const pxmm = opts.pxPerMm || 0; // known when scanning: real millimetres -> exact 35mm / 120 sizes
   const n = w * h;
   const L = new Float32Array(n);
   for (let i = 0, p = 0; i < n; i++, p += 3) L[i] = (rgb[p] * 0.3 + rgb[p + 1] * 0.59 + rgb[p + 2] * 0.11) / MAX;
@@ -40,6 +41,7 @@ export function detectFilmFrames(rgb, w, h) {
 
   // 1. strips: try both directions, keep the one with clear light bands on a dark holder
   let best = null;
+  let emptySlots = 0;
   for (const vertical of [true, false]) {
     const across = vertical ? w : h, along = vertical ? h : w;
     const prof = new Float32Array(across);
@@ -96,12 +98,17 @@ export function detectFilmFrames(rgb, w, h) {
       if (!fr) continue;
       const len = fr[1] - fr[0];
       if (len < bw * 1.15) continue; // not a strip (a single mounted frame or a print)
+      // an EMPTY slot of the holder is pure backlight: very bright and perfectly even
+      // (judged by how much of it is backlight-bright, so the holder's dark edges don't matter)
+      let bright = 0, k = 0;
+      for (let v = fr[0]; v < fr[1]; v++) { k++; if (ap[v] > 0.75) bright++; }
+      if (k && bright / k > 0.85) { emptySlots++; continue; }
       good.push({ a0, a1, bw, s0: fr[0], s1: fr[1], ap });
     }
     if (!good.length) continue;
     const contrast = hi - lo;
     const score = contrast * good.reduce((s, g) => s + (g.s1 - g.s0) * g.bw, 0);
-    if (!best || score > best.score) best = { vertical, good, score, along, across, lo, hi };
+    if (!best || score > best.score) best = { vertical, good, score, along, across, lo, hi, darkFrac };
   }
   if (!best) return null;
 
@@ -110,6 +117,36 @@ export function detectFilmFrames(rgb, w, h) {
   let format = '35mm';
   const evidence = [];
   let blanks = 0;
+  // one frame box + how much is going on inside it (blank, unexposed frames are flat)
+  const frameInfo = (st, vertical, cu0, cu1, v0, v1) => {
+    let sum = 0, sum2 = 0, cnt = 0;
+    const iu0 = Math.round(cu0 + (cu1 - cu0) * 0.15), iu1 = Math.round(cu1 - (cu1 - cu0) * 0.15);
+    const iv0 = Math.round(v0 + (v1 - v0) * 0.15), iv1 = Math.round(v1 - (v1 - v0) * 0.15);
+    for (let v = iv0; v < iv1; v += 2) for (let u = iu0; u < iu1; u += 2) { const x = at(u, v, vertical); sum += x; sum2 += x * x; cnt++; }
+    const sd = cnt ? Math.sqrt(Math.max(0, sum2 / cnt - (sum / cnt) ** 2)) : 0;
+    return { sd, box: vertical
+      ? { x: cu0 / w, y: v0 / h, w: (cu1 - cu0) / w, h: (v1 - v0) / h }
+      : { x: v0 / w, y: cu0 / h, w: (v1 - v0) / w, h: (cu1 - cu0) / h } };
+  };
+  // a strip in a holder has solid holder black right beside it on both sides, along its whole
+  // length (or the edge of the scan). A band inside an ordinary photo does not.
+  const holderOnBothSides = (a0, a1) => {
+    const df = best.darkFrac, A = best.across;
+    const side = (u0, u1) => { let m = 0; for (let u = Math.max(0, u0); u < Math.min(A, u1); u++) m = Math.max(m, df[u]); return m; };
+    const left = a0 <= 2 ? null : side(a0 - Math.max(3, Math.round(A * 0.01)), a0);
+    const right = a1 >= A - 2 ? null : side(a1, a1 + Math.max(3, Math.round(A * 0.01)));
+    if (left == null && right == null) return false;
+    return (left == null || left > 0.7) && (right == null || right > 0.7);
+  };
+  // drop blank (unexposed) frames: far flatter than the pictures on the same film
+  const keepPictures = (list) => {
+    const sds = list.map((f) => f.sd).sort((x, y) => x - y);
+    const typical = sds.length ? sds[Math.floor(sds.length * 0.75)] : 0;
+    for (const f of list) {
+      if (f.sd < 0.02 && f.sd < typical * 0.35) blanks++;
+      else frames.push(f.box);
+    }
+  };
   for (const st of best.good) {
     const { a0, a1, bw, s0, s1 } = st;
     const vertical = best.vertical;
@@ -155,6 +192,57 @@ export function detectFilmFrames(rgb, w, h) {
     const is35 = ripple > centreRipple * 1.4 && ripple > 0.02 && rhythm > 0.45;
     if (!is35) format = 'film'; // no sprocket holes visible (holder covers them, or 120): don't guess the size
 
+    // ---- Picture edges: every picture has a sharp start and end edge a fixed distance apart
+    // (35mm: 36 mm picture every 38 mm). Lining up those edge PAIRS puts the boxes exactly on the
+    // pictures, works when the gaps are faint, and blank frames simply have no edges.
+    {
+      const pe = boxSmooth(p, Math.max(1, Math.round(bw * 0.01)));
+      const e = new Float32Array(len);
+      for (let i = 2; i < len - 2; i++) e[i] = Math.abs(pe[i + 2] - pe[i - 2]);
+      const emx = new Float32Array(len);
+      for (let i = 0; i < len; i++) { let mm = 0; for (let k = -2; k <= 2; k++) { const j = i + k; if (j >= 0 && j < len && e[j] > mm) mm = e[j]; } emx[i] = mm; }
+      const eMed = Math.max(1e-4, Float32Array.from(e).sort()[Math.floor(len * 0.5)]);
+      let Pmin, Pmax, fr0, fr1;
+      const bwMm = pxmm ? bw / pxmm : 0;
+      if (pxmm && bwMm < 42) { Pmin = 36.5 * pxmm; Pmax = 39.5 * pxmm; fr0 = 0.93; fr1 = 0.965; } // 35mm
+      else if (pxmm) { Pmin = 42 * pxmm; Pmax = 92 * pxmm; fr0 = 0.86; fr1 = 0.97; }              // 120
+      else if (is35) { Pmin = bw * 0.95; Pmax = bw * 1.25; fr0 = 0.93; fr1 = 0.965; }
+      else { Pmin = bw * 0.6; Pmax = bw * 1.75; fr0 = 0.86; fr1 = 0.97; }
+      let ef = null;
+      for (let P = Math.round(Pmin); P <= Math.min(Math.round(Pmax), len); P++) {
+        for (let fq = fr0; fq <= fr1 + 1e-9; fq += 0.01) {
+          const F = Math.round(P * fq);
+          for (let o = 0; o < P; o++) {
+            let s = 0, n = 0;
+            for (let t = o - P; t < len; t += P) {
+              const a = t, b = t + F;
+              if (a >= 0 && a < len) { s += emx[a]; n++; }
+              if (b >= 0 && b < len) { s += emx[b]; n++; }
+            }
+            if (n < 4) continue;
+            const v = s / n;
+            if (!ef || v > ef.v) ef = { v, P, F, o };
+          }
+        }
+      }
+      const strength = ef ? ef.v / eMed : 0;
+      if (ef && strength > 4) {
+        const across = best.across;
+        const holderBeside = holderOnBothSides(a0, a1);
+        evidence.push(is35 || (strength > 6 && holderBeside));
+        const crossKeep = is35 ? 0.7 : 0.92;
+        const cu0 = a0 + bw * (1 - crossKeep) / 2, cu1 = a1 - bw * (1 - crossKeep) / 2;
+        const list = [];
+        for (let t = ef.o - ef.P; t < len; t += ef.P) {
+          const t0 = Math.max(0, t), t1 = Math.min(len, t + ef.F);
+          if (t1 - t0 < ef.F * 0.75) continue; // mostly hidden under the holder / past the film end
+          list.push(frameInfo(st, vertical, cu0, cu1, s0 + t0, s0 + t1));
+        }
+        keepPictures(list);
+        continue;
+      }
+    }
+
     // gaps between pictures: narrow bright lines on negatives (clear film), dark lines on slides.
     // Find the frame pitch that lines up the most gaps (regular spacing along the strip).
     const minP = Math.round(bw * (is35 ? 0.9 : 0.6)), maxP = Math.round(bw * (is35 ? 1.3 : 1.7));
@@ -178,7 +266,7 @@ export function detectFilmFrames(rgb, w, h) {
     let P, o;
     // how sure are we this is film? sprocket holes, or clear regular gaps with dark holder beside the strip
     const across = best.across;
-    const holderBeside = a0 > across * 0.01 && a1 < across * 0.99;
+    const holderBeside = holderOnBothSides(a0, a1);
     // a real gap between pictures is a straight line right across the film: at the gap, nearly
     // every point across the strip is brighter (negative) / darker (slide) than just beside it.
     // A bright sky band, a shadow inside one photo, or the middle of a blank frame is not.
@@ -236,27 +324,12 @@ export function detectFilmFrames(rgb, w, h) {
       if (t0 < -P * 0.05 || t1 > len + P * 0.05) continue;
       t0 = Math.max(0, t0); t1 = Math.min(len, t1);
       if (t1 - t0 < P * 0.8) continue;
-      const v0 = s0 + t0, v1 = s0 + t1;
-      // how much is going on inside this frame? (blank, unexposed frames are flat)
-      let sum = 0, sum2 = 0, cnt = 0;
-      const iu0 = Math.round(cu0 + (cu1 - cu0) * 0.15), iu1 = Math.round(cu1 - (cu1 - cu0) * 0.15);
-      const iv0 = Math.round(v0 + (v1 - v0) * 0.15), iv1 = Math.round(v1 - (v1 - v0) * 0.15);
-      for (let v = iv0; v < iv1; v += 2) for (let u = iu0; u < iu1; u += 2) { const x = at(u, v, vertical); sum += x; sum2 += x * x; cnt++; }
-      const sd = cnt ? Math.sqrt(Math.max(0, sum2 / cnt - (sum / cnt) ** 2)) : 0;
-      stripFrames.push({ sd, box: vertical
-        ? { x: cu0 / w, y: v0 / h, w: (cu1 - cu0) / w, h: (v1 - v0) / h }
-        : { x: v0 / w, y: cu0 / h, w: (v1 - v0) / w, h: (cu1 - cu0) / h } });
+      stripFrames.push(frameInfo(st, vertical, cu0, cu1, s0 + t0, s0 + t1));
     }
-    // drop blank (unexposed) frames: far flatter than the pictures on the same film
-    const sds = stripFrames.map((f) => f.sd).sort((x, y) => x - y);
-    const typical = sds.length ? sds[Math.floor(sds.length * 0.75)] : 0;
-    for (const f of stripFrames) {
-      if (f.sd < 0.02 && f.sd < typical * 0.35) blanks++;
-      else frames.push(f.box);
-    }
+    keepPictures(stripFrames);
   }
   if (!frames.length) return null;
   // confident = safe to split a file automatically; otherwise the boxes are only suggestions
   const confident = frames.length >= 2 && evidence.length > 0 && evidence.every(Boolean);
-  return { frames, strips: best.good.length, format, vertical: best.vertical, confident, blanks };
+  return { frames, strips: best.good.length, format, vertical: best.vertical, confident, blanks, emptySlots };
 }

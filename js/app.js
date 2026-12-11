@@ -2235,7 +2235,9 @@ $('btnPreviewScan').addEventListener('click', async () => {
       const film = $('itemSel').value === 'film';
       const { img, rgb } = await usbScan(null, film ? 300 : 75, film ? 16 : 8);
       scanState.preview = P.downscale(rgb, img.w, img.h, 3, 65535, 1200);
-      autoMarkFrames(film);
+      // the preview covers the whole scan area, so we know its real size in millimetres
+      const area = USB.AREA[film ? 'film' : 'flatbed'];
+      autoMarkFrames(film, scanState.preview.h / ((area.h / 75) * 25.4));
       showUsbStatus();
       return;
     }
@@ -2293,15 +2295,15 @@ $('btnDoScan').addEventListener('click', async () => {
 
 // After a preview: find every strip and every picture on it and mark them, so nobody has to
 // draw boxes by hand. Right-click removes a box; drawing adds one.
-function autoMarkFrames(film) {
+function autoMarkFrames(film, pxPerMm = 0) {
   scanState.regions = [];
   const pv = scanState.preview;
   let msg = 'Drag a box around each frame you want to scan.';
   if (pv && film) {
-    const det = detectFilmFrames(pv.data, pv.w, pv.h);
+    const det = detectFilmFrames(pv.data, pv.w, pv.h, { pxPerMm });
     if (det && det.frames.length) {
       scanState.regions = det.frames;
-      msg = `Found ${det.frames.length} frame${det.frames.length > 1 ? 's' : ''} on ${det.strips} strip${det.strips > 1 ? 's' : ''}${det.format === '35mm' ? ' (35mm)' : ''}${det.blanks ? `, skipped ${det.blanks} blank frame${det.blanks > 1 ? 's' : ''}` : ''} — all marked. Right-click a box to skip it, drag to add one, then press Scan.`;
+      msg = `Found ${det.frames.length} frame${det.frames.length > 1 ? 's' : ''} on ${det.strips} strip${det.strips > 1 ? 's' : ''}${det.format === '35mm' ? ' (35mm)' : ''}${det.blanks ? `, skipped ${det.blanks} blank frame${det.blanks > 1 ? 's' : ''}` : ''}${det.emptySlots ? ` (${det.emptySlots} empty holder slot${det.emptySlots > 1 ? 's' : ''} ignored)` : ''} — all marked. Right-click a box to skip it, drag to add one, then press Scan.`;
     } else msg = 'No film strips found automatically — drag a box around each frame you want to scan.';
   }
   drawScanPreview();
