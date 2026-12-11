@@ -182,7 +182,9 @@ export class CanoScan8800F {
       p[0x00] = tpu ? 0x04 : 0x01;
       p[0x01] = tpu ? 0x02 : 0x01;
       p[0x02] = 0x01;
-      p[0x05] = this.lastSource === opts.source ? 0x00 : 0x01; // calibrate when the source changes
+      // Always ask for calibration: with 0x00 (skip) the 8800F sends the 2nd+ scan of a session in a
+      // different CCD layout, which came out as vertical stripes and a diagonal shear (tested at 2400 dpi).
+      p[0x05] = 0x01;
       be16(p, 0x08, dpi | 0x8000); be16(p, 0x0a, dpi | 0x8000);
       be32(p, 0x0c, x - xs); be32(p, 0x10, y); be32(p, 0x14, wx); be32(p, 0x18, hSend);
       p[0x1c] = 0x08;

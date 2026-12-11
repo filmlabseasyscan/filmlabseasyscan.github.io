@@ -801,6 +801,15 @@ export function safeDetect(rgb, w, h, kind, k, strengthName = 'standard', progre
     const kept = keepDustShaped(m, w, h, r);
     for (let i = 0; i < n; i++) if (kept[i]) out[i] = 1;
   }
+  // thin hairs: a hair can be as faint as the grain itself (it lets light through), but it is a
+  // long connected line. Averaging along every direction makes a hair add up while grain cancels.
+  const hairK = { gentle: 6, standard: 5, strong: 4.3 }[strengthName] || 5;
+  for (const kd of kinds) {
+    progress('Finding thin hairs…', 1);
+    const plain = (i) => obj[i] < objLim * 0.6 && busy0[i] < plainLim * 0.8;
+    const hm = findHairs(Ls, w, h, kd, k, hairK, plain);
+    for (let i = 0; i < n; i++) if (hm[i]) out[i] = 1;
+  }
   if (safeDetect.debug) safeDetect.dbg = { noise, busy0, obj, med, medE, Ls, plainLim, objLim };
   // cover each mark's soft glow too (so no faint ring is left), but never spill onto an object
   const grown = dilateMask(out, w, h, Math.max(1, Math.round(k * 0.8)));
@@ -811,6 +820,95 @@ export function safeDetect(rgb, w, h, kind, k, strengthName = 'standard', progre
     if (x < bm || y < bm || x >= w - bm || y >= h - bm || busy[i] === Infinity) grown[i] = 0;
   }
   return grown;
+}
+
+// Long thin marks (hairs, fibres) in plain areas. Works on a half-size copy for speed.
+function findHairs(Ls, w, h, kd, k, hairK, plain) {
+  const n = w * h;
+  const f = k >= 1.5 ? 2 : 1;
+  const w2 = Math.floor(w / f), h2 = Math.floor(h / f), n2 = w2 * h2;
+  let L2 = Ls;
+  if (f > 1) {
+    L2 = new Float32Array(n2);
+    for (let y = 0; y < h2; y++) for (let x = 0; x < w2; x++) {
+      const i = y * f * w + x * f;
+      L2[y * w2 + x] = (Ls[i] + Ls[i + 1] + Ls[i + w] + Ls[i + w + 1]) / 4;
+    }
+  }
+  const r = Math.max(2, Math.round((2 * k) / f));
+  const bg = kd === 'bright' ? morph2D(morph2D(L2, w2, h2, r, false), w2, h2, r, true) : morph2D(morph2D(L2, w2, h2, r, true), w2, h2, r, false);
+  const d = new Float32Array(n2);
+  for (let i = 0; i < n2; i++) { const v = kd === 'bright' ? L2[i] - bg[i] : bg[i] - L2[i]; d[i] = v > 0 ? v : 0; }
+  // strongest average along a short line through each pixel, over 12 directions
+  const T = Math.max(4, Math.round((6 * k) / f));
+  const H = new Float32Array(n2);
+  for (let a = 0; a < 12; a++) {
+    const th = (Math.PI * a) / 12, cx = Math.cos(th), cy = Math.sin(th);
+    const offs = new Int32Array(2 * T + 1);
+    for (let t = -T; t <= T; t++) offs[t + T] = Math.round(t * cy) * w2 + Math.round(t * cx);
+    const inv = 1 / offs.length, no = offs.length;
+    for (let y = T; y < h2 - T; y++) for (let x = T; x < w2 - T; x++) {
+      const i = y * w2 + x;
+      let s = 0;
+      for (let q = 0; q < no; q++) s += d[i + offs[q]];
+      s *= inv;
+      if (s > H[i]) H[i] = s;
+    }
+  }
+  const full = (i) => Math.min(h - 1, ((i / w2) | 0) * f + (f >> 1)) * w + Math.min(w - 1, (i % w2) * f + (f >> 1));
+  const ok = new Uint8Array(n2);
+  for (let y = T; y < h2 - T; y++) for (let x = T; x < w2 - T; x++) { const i = y * w2 + x; if (plain(full(i))) ok[i] = 1; }
+  // the level of plain grain (median over plain areas)
+  const smp = [];
+  const stp = Math.max(1, Math.floor(n2 / 40000));
+  for (let i = 0; i < n2; i += stp) if (ok[i]) smp.push(H[i]);
+  if (smp.length < 500) return new Uint8Array(n);
+  smp.sort((a, b) => a - b);
+  const thr = hairK * Math.max(1, smp[smp.length >> 1]);
+  const seed = new Uint8Array(n2);
+  for (let i = 0; i < n2; i++) if (ok[i] && H[i] > thr) seed[i] = 1;
+  // keep long thin pieces only (round grain clumps are not hairs)
+  const m = new Uint8Array(n2);
+  const { comps } = components(seed, w2, h2);
+  const minLen = Math.max(5, Math.round((5 * k) / f));
+  const queue = [];
+  for (const c of comps) {
+    if (c.px.length < 3) continue;
+    let x0 = Infinity, y0 = Infinity, x1 = -1, y1 = -1;
+    for (const i of c.px) { const x = i % w2, y = (i / w2) | 0; if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
+    const len = Math.max(x1 - x0, y1 - y0) + 1;
+    if (len < minLen || (len * len) / c.px.length < 2) continue;
+    for (const i of c.px) { m[i] = 1; queue.push(i); }
+  }
+  // follow each hair along its fainter parts (connected, still line-like, limited distance)
+  const dist = new Uint16Array(n2);
+  const Dmax = 3 * T, weak = thr * 0.5;
+  for (let qi = 0; qi < queue.length; qi++) {
+    const i = queue[qi], x = i % w2, y = (i / w2) | 0, dd = dist[i] + 1;
+    if (dd > Dmax) continue;
+    for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+      if (!dx && !dy) continue;
+      const xx = x + dx, yy = y + dy;
+      if (xx < 0 || yy < 0 || xx >= w2 || yy >= h2) continue;
+      const j = yy * w2 + xx;
+      if (m[j] || !ok[j] || H[j] <= weak) continue;
+      m[j] = 1; dist[j] = dd; queue.push(j);
+    }
+  }
+  // trim to the hair itself (pixels next to a hair also score on lines that cross it), then
+  // a one-pixel margin so its soft edge is covered too
+  const core = new Uint8Array(n2);
+  for (let i = 0; i < n2; i++) if (m[i] && d[i] > H[i] * 0.6) core[i] = 1;
+  const keep = dilateMask(core, w2, h2, 1);
+  const out = new Uint8Array(n);
+  for (let i = 0; i < n2; i++) if (keep[i] && m[i]) {
+    const x = i % w2, y = (i / w2) | 0;
+    for (let dy = 0; dy < f; dy++) for (let dx = 0; dx < f; dx++) {
+      const xx = x * f + dx, yy = y * f + dy;
+      if (xx < w && yy < h) out[yy * w + xx] = 1;
+    }
+  }
+  return out;
 }
 
 // Clone stamp: each stroke dab copies from (x+dx, y+dy) with a feathered edge.

@@ -424,7 +424,7 @@ function onSettingsChanged() {
 }
 
 // ---------------------------------------------------------------- import
-async function importFiles(files, stockId) {
+async function importFiles(files, stockId, opts = {}) {
   const list = [...files].filter((f) => IMG_EXT.test(f.name) || /^image\//.test(f.type));
   if (!list.length) { toast('No supported images found (TIFF, JPEG, PNG, BMP, WebP).', true); return; }
   const created = list.map((file) => {
@@ -442,7 +442,8 @@ async function importFiles(files, stockId) {
       fr.preview = r.preview;
       fr.fullW = r.fullW; fr.fullH = r.fullH; fr.bits = r.bits;
       // a scan of whole strips / a film holder: every picture becomes its own photo automatically
-      const strip = detectFilmFrames(r.preview.data, r.preview.w, r.preview.h);
+      // (frames the scanner already cut out one by one are never split again)
+      const strip = opts.singleFrames ? null : detectFilmFrames(r.preview.data, r.preview.w, r.preview.h);
       if (strip && strip.confident && strip.frames.length >= 2) {
         splitIntoFrames(fr, r, strip);
         continue;
@@ -456,6 +457,15 @@ async function importFiles(files, stockId) {
         const th = r.thumb, cx = Math.round(det.crop.x * th.w), cy = Math.round(det.crop.y * th.h);
         const tc = P.extract(th.data, th.w, th.h, 3, 0, false, det.crop);
         r.thumb = { data: tc.data, w: tc.w, h: tc.h };
+      }
+      // 35mm lying along a vertical holder: turn each picture upright (landscape) and un-mirror it
+      // (the scanner sees the film from underneath). Tested on a CanoScan 8800F film holder.
+      if (opts.turn && r.preview.h > r.preview.w * 1.2) {
+        turnSettings(fr.settings, 1);
+        flipSettings(fr.settings);
+        fr.committed = JSON.stringify(fr.settings);
+        const tt = P.extract(r.thumb.data, r.thumb.w, r.thumb.h, 3, 90, true, null);
+        r.thumb = { data: tt.data, w: tt.w, h: tt.h };
       }
       fr.thumbUrl = quickThumb(r.thumb, fr.settings);
       if (fr === curFrame()) { syncUI(); render(); }
@@ -1206,13 +1216,21 @@ function applyCrop() {
 }
 
 // geometry
+function turnSettings(s, dir) {
+  const c = s.crop;
+  if (dir > 0) { s.rot = (s.rot + 90) % 360; s.crop = { x: 1 - (c.y + c.h), y: c.x, w: c.h, h: c.w }; }
+  else { s.rot = (s.rot + 270) % 360; s.crop = { x: c.y, y: 1 - (c.x + c.w), w: c.h, h: c.w }; }
+}
+function flipSettings(s) {
+  const c = s.crop;
+  s.flip = !s.flip;
+  s.crop = s.rot % 180 === 0 ? { ...c, x: 1 - (c.x + c.w) } : { ...c, y: 1 - (c.y + c.h) };
+}
 function rotate(dir) {
   const f = curFrame();
   if (!f) return;
   const s = f.settings;
-  const c = s.crop;
-  if (dir > 0) { s.rot = (s.rot + 90) % 360; s.crop = { x: 1 - (c.y + c.h), y: c.x, w: c.h, h: c.w }; }
-  else { s.rot = (s.rot + 270) % 360; s.crop = { x: c.y, y: 1 - (c.x + c.w), w: c.h, h: c.w }; }
+  turnSettings(s, dir);
   if (state.cropDraft) state.cropDraft = { ...s.crop };
   commit(); render();
 }
@@ -1221,9 +1239,7 @@ $('btnRotR').addEventListener('click', () => rotate(1));
 $('btnFlip').addEventListener('click', () => {
   const f = curFrame();
   if (!f) return;
-  const s = f.settings, c = s.crop;
-  s.flip = !s.flip;
-  s.crop = s.rot % 180 === 0 ? { ...c, x: 1 - (c.x + c.w) } : { ...c, y: 1 - (c.y + c.h) };
+  flipSettings(f.settings);
   if (state.cropDraft) state.cropDraft = { ...s.crop };
   commit(); render();
 });
@@ -2196,8 +2212,9 @@ function saveScanPrefs() {
   localStorage.setItem('filmlab.scan', JSON.stringify(scanPrefs));
 }
 // ---- direct USB helpers ----
+let usbPrefix = '';
 function usbProgress(text, frac) {
-  $('scanProgress').textContent = frac > 0 && frac < 1 ? `${text} ${Math.round(frac * 100)}%` : text;
+  $('scanProgress').textContent = usbPrefix + (frac > 0 && frac < 1 ? `${text} ${Math.round(frac * 100)}%` : text);
 }
 // Linear 16-bit film data -> scanner-style gamma-encoded 16-bit (what FilmLab's converter expects)
 let gammaLut = null;
@@ -2265,13 +2282,15 @@ $('btnDoScan').addEventListener('click', async () => {
       const dpi = Number($('dpiSel').value), depth = Number($('depthSel').value) >= 48 ? 16 : 8;
       const { encodeTiff } = await import('./encode.js');
       for (let i = 0; i < rs.length; i++) {
-        usbProgress(`Frame ${i + 1} of ${rs.length}:`, 0);
+        usbPrefix = rs.length > 1 ? `Frame ${i + 1} of ${rs.length} · ` : '';
+        usbProgress('Starting…', 0);
         const { img, rgb } = await usbScan(rs[i], dpi, depth);
         files.push(new File([encodeTiff(rgb, img.w, img.h, 16, dpi)], `Scan ${stamp}-${i + 1}.tif`, { type: 'image/tiff' }));
       }
+      usbPrefix = '';
       $('scanProgress').textContent = `Done — ${files.length} scan(s) added to the roll.`;
       $('scanDlg').close();
-      await importFiles(files, stock);
+      await importFiles(files, stock, { singleFrames: scanState.regions.length > 0, turn: scanState.turn });
       return;
     }
     for (let i = 0; i < regions.length; i++) {
@@ -2286,8 +2305,9 @@ $('btnDoScan').addEventListener('click', async () => {
     $('scanDlg').close();
     await importFiles(files, stock);
   } catch (e) {
+    usbPrefix = '';
     $('scanProgress').textContent = 'Scan failed: ' + e.message;
-    if (files.length) importFiles(files, stock);
+    if (files.length) importFiles(files, stock, { singleFrames: isUsb() && scanState.regions.length > 0 });
   } finally {
     setScanEnabled(true);
   }
@@ -2301,6 +2321,7 @@ function autoMarkFrames(film, pxPerMm = 0) {
   let msg = 'Drag a box around each frame you want to scan.';
   if (pv && film) {
     const det = detectFilmFrames(pv.data, pv.w, pv.h, { pxPerMm });
+    scanState.turn = !!(det && det.vertical && det.format === '35mm');
     if (det && det.frames.length) {
       scanState.regions = det.frames;
       msg = `Found ${det.frames.length} frame${det.frames.length > 1 ? 's' : ''} on ${det.strips} strip${det.strips > 1 ? 's' : ''}${det.format === '35mm' ? ' (35mm)' : ''}${det.blanks ? `, skipped ${det.blanks} blank frame${det.blanks > 1 ? 's' : ''}` : ''}${det.emptySlots ? ` (${det.emptySlots} empty holder slot${det.emptySlots > 1 ? 's' : ''} ignored)` : ''} — all marked. Right-click a box to skip it, drag to add one, then press Scan.`;
