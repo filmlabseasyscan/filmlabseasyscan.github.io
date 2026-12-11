@@ -9,6 +9,15 @@
     a.href = dl(a.dataset.file);
     if (!ready) a.addEventListener('click', (e) => { e.preventDefault(); alert('Downloads appear here once the first version is published (see PUBLISHING.md).'); });
   });
+  // while no Mac build is published, the Mac button opens the browser app instead of a missing file
+  if (cfg.MAC_APP_READY === false) {
+    const mac = document.querySelector('.dl[data-os="mac"]');
+    if (mac) {
+      mac.href = '/app/';
+      mac.querySelector('span').textContent = 'App coming soon · runs in Chrome or Edge now';
+      mac.querySelector('em').textContent = 'Open in your browser';
+    }
+  }
   document.querySelectorAll('[data-version]').forEach((el) => (el.textContent = cfg.VERSION || '1.0.0'));
   const gh = document.getElementById('ghLink');
   if (gh) gh.href = ready ? `https://github.com/${repo}/releases` : '#download';
