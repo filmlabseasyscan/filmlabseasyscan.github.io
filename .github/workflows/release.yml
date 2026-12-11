@@ -18,6 +18,9 @@ jobs:
         # macos-13 (Intel) usually has free machines; the universal build still runs on Apple Silicon Macs
         os: [windows-latest, macos-13, ubuntu-latest]
     runs-on: ${{ matrix.os }}
+    env:
+      # SignPath code signing switches itself on once the SIGNPATH_API_TOKEN secret exists
+      SIGNPATH_ENABLED: ${{ secrets.SIGNPATH_API_TOKEN != '' }}
     defaults:
       run:
         working-directory: desktop
@@ -35,7 +38,8 @@ jobs:
       - run: npx electron-builder --publish never
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
-      - uses: actions/upload-artifact@v4
+      - id: upload
+        uses: actions/upload-artifact@v4
         with:
           name: FilmLab-${{ matrix.os }}
           path: |
@@ -44,6 +48,24 @@ jobs:
             desktop/dist/*.AppImage
             desktop/dist/*.deb
           if-no-files-found: error
+      # Windows: free code signing by SignPath Foundation (manual approval in SignPath for each release)
+      - name: Sign the Windows installer (SignPath)
+        if: runner.os == 'Windows' && startsWith(github.ref, 'refs/tags/') && env.SIGNPATH_ENABLED == 'true'
+        uses: signpath/github-action-submit-signing-request@v1
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG || 'filmlab-scaneasy' }}
+          signing-policy-slug: ${{ vars.SIGNPATH_POLICY_SLUG || 'release-signing' }}
+          github-artifact-id: ${{ steps.upload.outputs.artifact-id }}
+          wait-for-completion: true
+          wait-for-completion-timeout-in-seconds: 86400
+          output-artifact-directory: desktop/dist-signed
+      - name: Use the signed installer
+        if: runner.os == 'Windows' && startsWith(github.ref, 'refs/tags/') && env.SIGNPATH_ENABLED == 'true'
+        shell: pwsh
+        working-directory: desktop
+        run: Copy-Item dist-signed/*.exe dist/ -Force
       # each system publishes its own installer as soon as it is built, so a slow or busy
       # Mac queue never holds back the Windows and Linux downloads
       - name: Add installer to the release

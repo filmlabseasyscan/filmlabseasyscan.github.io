@@ -1,14 +1,14 @@
 {
   "name": "filmlab",
   "productName": "FilmLab ScanEasy",
-  "version": "1.0.5",
+  "version": "1.0.6",
   "description": "Free film scanning, negative conversion, restoration and colour grading.",
   "homepage": "https://filmlabseasyscan.github.io/",
   "author": {
     "name": "FilmLab ScanEasy",
     "email": "filmlabseasyscan@users.noreply.github.com"
   },
-  "license": "SEE LICENSE IN build/license.txt",
+  "license": "GPL-3.0-or-later",
   "main": "main.js",
   "scripts": {
     "start": "electron .",
@@ -43,7 +43,8 @@
           "js/**",
           "icons/**",
           "bridge/**",
-          "Switch-Scanner-To-Canon-Driver.cmd"
+          "Switch-Scanner-To-Canon-Driver.cmd",
+          "LICENSE"
         ]
       }
     ],
@@ -134,5 +135,9 @@
         }
       ]
     }
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/filmlabseasyscan/filmlabseasyscan.github.io.git"
   }
 }
