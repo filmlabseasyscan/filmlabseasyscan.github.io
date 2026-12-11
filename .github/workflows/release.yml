@@ -15,8 +15,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # macos-13 (Intel) usually has free machines; the universal build still runs on Apple Silicon Macs
-        os: [windows-latest, macos-13, ubuntu-latest]
+        # macos-latest (Apple Silicon); the universal build also runs on Intel Macs
+        os: [windows-latest, macos-latest, ubuntu-latest]
     runs-on: ${{ matrix.os }}
     env:
       # SignPath code signing switches itself on once the SIGNPATH_API_TOKEN secret exists
